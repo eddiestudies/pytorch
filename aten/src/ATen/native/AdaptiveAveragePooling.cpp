@@ -107,7 +107,7 @@ namespace {
         // assert ndim == 4, since ndim = 3 doesn't give channels_last
         const auto n = input.sym_size(0);
         const auto c = input.sym_size(1);
-        // composite compliance
+        // for composite compliance use out-of-place version of `as_strided`
         if (isTensorSubclassLike(out)) {
           out = out.as_strided_symint({n, c, 1, 1}, {c, 1, c, c});
         } else {
