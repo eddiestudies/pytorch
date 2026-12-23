@@ -803,7 +803,7 @@ struct SimpleCell : Cell<Tensor, cell_params> {
       bool pre_compute_input = false) const override {
     auto hgates = params.linear_hh(hidden);
     auto igates = pre_compute_input ? input : params.linear_ih(input);
-    // for composite compliance use out-of-place version of `add`
+    // composite compliance
     if (isTensorSubclassLike(igates)) {
       return nonlinearity{}(at::add(hgates, igates));
     }
@@ -837,7 +837,7 @@ struct LSTMCell : Cell<std::tuple<Tensor, Tensor>, cell_params> {
 
     auto hgates = params.linear_hh(hx);
     auto igates = pre_compute_input ? input : params.linear_ih(input);
-    // for composite compliance use out-of-place version of `add`
+    // composite compliance
     const auto gates = isTensorSubclassLike(igates) ? at::add(hgates, igates)
                                                     : hgates.add_(igates);
     auto chunked_gates = gates.unsafe_chunk(4, 1);
@@ -875,14 +875,21 @@ struct GRUCell : Cell<Tensor, cell_params> {
         ? input.unsafe_chunk(3, 1)
         : params.linear_ih(input).unsafe_chunk(3, 1);
     auto chunked_hgates = params.linear_hh(hidden).unsafe_chunk(3, 1);
-    // for composite compliance use out-of-place versions of `add` and `mul`
-    const bool cct = isTensorSubclassLike(chunked_igates[0]);
-    const auto reset_gate = (cct ? at::add(chunked_hgates[0], chunked_igates[0])
-                                 : chunked_hgates[0].add_(chunked_igates[0])).sigmoid_();
-    const auto input_gate = (cct ? at::add(chunked_hgates[1], chunked_igates[1])
-                                 : chunked_hgates[1].add_(chunked_igates[1])).sigmoid_();
-    const auto new_gate = chunked_igates[2].add(
-        cct ? chunked_hgates[2] * reset_gate : chunked_hgates[2].mul_(reset_gate)).tanh_();
+    // composite compliance
+    const bool out_of_place = isTensorSubclassLike(chunked_igates[0]);
+    const auto reset_gate =
+        (out_of_place ? at::add(chunked_hgates[0], chunked_igates[0])
+                      : chunked_hgates[0].add_(chunked_igates[0]))
+            .sigmoid_();
+    const auto input_gate =
+        (out_of_place ? at::add(chunked_hgates[1], chunked_igates[1])
+                      : chunked_hgates[1].add_(chunked_igates[1]))
+            .sigmoid_();
+    const auto new_gate =
+        chunked_igates[2]
+            .add(out_of_place ? chunked_hgates[2] * reset_gate
+                              : chunked_hgates[2].mul_(reset_gate))
+            .tanh_();
     return (hidden - new_gate).mul_(input_gate).add_(new_gate);
   }
 };
