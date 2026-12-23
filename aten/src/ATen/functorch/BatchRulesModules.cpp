@@ -333,11 +333,72 @@ struct CudnnGridSampleBackwardBatchRuleHelper {
       c10::guts::function_traits<decltype(ATEN_FN(op))>::parameter_types>::apply))
 
 
+// fused rnn cells are pointwise over the batch, so the vmap dim is folded into it.
+// the kernels take both biases or neither: if either is batched, both are added
+// to the gates and the kernel runs without them.
+static Tensor fused_rnn_cell_helper_in(
+    const Tensor& self, std::optional<int64_t> self_bdim,
+    const std::optional<Tensor>& bias, std::optional<int64_t> bias_bdim,
+    bool fold_bias, int64_t batch_size) {
+  auto self_ = moveBatchDimToFront(self, self_bdim);
+  self_ = ensure_has_bdim(self_, self_bdim.has_value(), batch_size);
+  if (fold_bias && bias.has_value() && bias->defined()) {
+    auto bias_ = moveBatchDimToFront(*bias, bias_bdim);
+    self_ = self_ + (bias_bdim.has_value() ? bias_.unsqueeze(1) : bias_);
+  }
+  return reshape_dim_into(0, 0, self_);
+}
+
+static std::tuple<Tensor, std::optional<int64_t>, Tensor, std::optional<int64_t>, Tensor, std::optional<int64_t>>
+_thnn_fused_lstm_cell_batch_rule(
+    const Tensor& input_gates, std::optional<int64_t> input_gates_bdim,
+    const Tensor& hidden_gates, std::optional<int64_t> hidden_gates_bdim,
+    const Tensor& cx, std::optional<int64_t> cx_bdim,
+    const std::optional<Tensor>& input_bias, std::optional<int64_t> input_bias_bdim,
+    const std::optional<Tensor>& hidden_bias, std::optional<int64_t> hidden_bias_bdim) {
+  auto batch_size = get_bdim_size3(
+      input_gates, input_gates_bdim, hidden_gates, hidden_gates_bdim, cx, cx_bdim);
+  const bool fold_bias = input_bias_bdim.has_value() || hidden_bias_bdim.has_value();
+  auto [hy, cy, workspace] = at::_thnn_fused_lstm_cell(
+      fused_rnn_cell_helper_in(input_gates, input_gates_bdim, input_bias, input_bias_bdim, fold_bias, batch_size),
+      fused_rnn_cell_helper_in(hidden_gates, hidden_gates_bdim, hidden_bias, hidden_bias_bdim, fold_bias, batch_size),
+      fused_rnn_cell_helper_in(cx, cx_bdim, std::nullopt, std::nullopt, false, batch_size),
+      fold_bias ? std::nullopt : input_bias,
+      fold_bias ? std::nullopt : hidden_bias);
+  return std::make_tuple(
+      reshape_dim_outof(0, batch_size, hy), 0,
+      reshape_dim_outof(0, batch_size, cy), 0,
+      reshape_dim_outof(0, batch_size, workspace), 0);
+}
+
+static std::tuple<Tensor, std::optional<int64_t>, Tensor, std::optional<int64_t>>
+_thnn_fused_gru_cell_batch_rule(
+    const Tensor& input_gates, std::optional<int64_t> input_gates_bdim,
+    const Tensor& hidden_gates, std::optional<int64_t> hidden_gates_bdim,
+    const Tensor& hx, std::optional<int64_t> hx_bdim,
+    const std::optional<Tensor>& input_bias, std::optional<int64_t> input_bias_bdim,
+    const std::optional<Tensor>& hidden_bias, std::optional<int64_t> hidden_bias_bdim) {
+  auto batch_size = get_bdim_size3(
+      input_gates, input_gates_bdim, hidden_gates, hidden_gates_bdim, hx, hx_bdim);
+  const bool fold_bias = input_bias_bdim.has_value() || hidden_bias_bdim.has_value();
+  auto [hy, workspace] = at::_thnn_fused_gru_cell(
+      fused_rnn_cell_helper_in(input_gates, input_gates_bdim, input_bias, input_bias_bdim, fold_bias, batch_size),
+      fused_rnn_cell_helper_in(hidden_gates, hidden_gates_bdim, hidden_bias, hidden_bias_bdim, fold_bias, batch_size),
+      fused_rnn_cell_helper_in(hx, hx_bdim, std::nullopt, std::nullopt, false, batch_size),
+      fold_bias ? std::nullopt : input_bias,
+      fold_bias ? std::nullopt : hidden_bias);
+  return std::make_tuple(
+      reshape_dim_outof(0, batch_size, hy), 0,
+      reshape_dim_outof(0, batch_size, workspace), 0);
+}
+
 TORCH_LIBRARY_IMPL(aten, FuncTorchBatched, m) {
   EXISTING_BDIM(im2col);
   EXISTING_BDIM(col2im);
 
   VMAP_SUPPORT(embedding, embedding_batch_rule);
+  VMAP_SUPPORT(_thnn_fused_lstm_cell, _thnn_fused_lstm_cell_batch_rule);
+  VMAP_SUPPORT(_thnn_fused_gru_cell, _thnn_fused_gru_cell_batch_rule);
   VMAP_SUPPORT(embedding_dense_backward, embedding_dense_backward_batch_rule);
 
   VMAP_SUPPORT(grid_sampler_2d, GRID_SAMPLE_BATCH_RULE(grid_sampler));
