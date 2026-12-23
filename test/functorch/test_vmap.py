@@ -5396,16 +5396,18 @@ class TestVmapOperatorsOpInfoDevice(TestCase):
         self.assertEqual(expected, vmap(f, in_dims=(0, None, None))(t, (idx,), v))
 
     @onlyAccelerator
-    @parametrize("batched", ["none", "bias_ih", "bias_hh", "all"])
+    @parametrize("batch_bias_hh", [True, False])
+    @parametrize("batch_bias_ih", [True, False])
     @parametrize("rnn", ["LSTM", "GRU"])
-    def test_fused_rnn_cell_vmap_grad(self, device, rnn, batched):
+    def test_fused_rnn_cell_vmap_grad(self, device, rnn, batch_bias_ih, batch_bias_hh):
         # without cudnn, nn.LSTM / nn.GRU use the fused cell kernels
         model = torch.nn.Sequential(
             torch.nn.Embedding(16, 8), getattr(torch.nn, rnn)(8, 12, batch_first=True)
         ).to(device)
         x = torch.randint(0, 16, (4, 5), device=device)
         params = {n: p.detach() for n, p in model.named_parameters()}
-        dims = {n: 0 if batched == "all" or batched in n else None for n in params}
+        batched = {"1.bias_ih_l0": batch_bias_ih, "1.bias_hh_l0": batch_bias_hh}
+        dims = {n: 0 if batched.get(n) else None for n in params}
         for n, p in params.items():
             if dims[n] == 0:
                 params[n] = p + 0.01 * torch.randn(4, *p.shape, device=device)
