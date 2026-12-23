@@ -3426,6 +3426,19 @@ class TestVmapOperators(Namespace.TestVmapBase):
             ):
                 self.assertEqual(loop_out, batched_out)
 
+    def test_rnn_vmap_grad(self):
+        # the module creates an unbatched zero h0
+        x = torch.randn(3, 2, 4)
+        for m in [torch.nn.RNNCell(4, 8), torch.nn.RNN(4, 8, num_layers=2)]:
+
+            def f(x):
+                out = m(x)
+                return out[0].sum() if isinstance(out, tuple) else out.sum()
+
+            batched = vmap(grad(f))(x)
+            looped = torch.stack([grad(f)(xi) for xi in x])
+            self.assertEqual(batched, looped)
+
     def test_conj_bit(self):
         x = torch.tensor([1 + 1j, 2 + 1j])
 

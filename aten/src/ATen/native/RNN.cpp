@@ -800,7 +800,9 @@ struct SimpleCell : Cell<Tensor, cell_params> {
       const Tensor& hidden,
       const cell_params& params,
       bool pre_compute_input = false) const override {
-    return nonlinearity{}(params.linear_hh(hidden).add_(
+    // out of place: under vmap, hidden can be unbatched while input is batched
+    return nonlinearity{}(at::add(
+        params.linear_hh(hidden),
         pre_compute_input ? input : params.linear_ih(input)));
   }
 };
