@@ -803,7 +803,7 @@ struct SimpleCell : Cell<Tensor, cell_params> {
       bool pre_compute_input = false) const override {
     auto hgates = params.linear_hh(hidden);
     auto igates = pre_compute_input ? input : params.linear_ih(input);
-    // composite compliance
+    // for composite compliance use out-of-place version of `add`
     if (isTensorSubclassLike(igates)) {
       return nonlinearity{}(at::add(hgates, igates));
     }
@@ -837,7 +837,7 @@ struct LSTMCell : Cell<std::tuple<Tensor, Tensor>, cell_params> {
 
     auto hgates = params.linear_hh(hx);
     auto igates = pre_compute_input ? input : params.linear_ih(input);
-    // composite compliance
+    // for composite compliance use out-of-place version of `add`
     const auto gates = isTensorSubclassLike(igates) ? at::add(hgates, igates)
                                                     : hgates.add_(igates);
     auto chunked_gates = gates.unsafe_chunk(4, 1);
@@ -875,7 +875,7 @@ struct GRUCell : Cell<Tensor, cell_params> {
         ? input.unsafe_chunk(3, 1)
         : params.linear_ih(input).unsafe_chunk(3, 1);
     auto chunked_hgates = params.linear_hh(hidden).unsafe_chunk(3, 1);
-    // composite compliance
+    // for composite compliance use out-of-place versions of `add` and `mul`
     const bool out_of_place = isTensorSubclassLike(chunked_igates[0]);
     const auto reset_gate =
         (out_of_place ? at::add(chunked_hgates[0], chunked_igates[0])
