@@ -4,6 +4,7 @@
 #include <ATen/Parallel.h>
 #include <c10/util/irange.h>
 
+#include <ATen/TensorSubclassLikeUtils.h>
 #include <ATen/native/AdaptivePooling.h>
 
 #ifndef AT_PER_OPERATOR_HEADERS
@@ -303,7 +304,12 @@ Tensor adaptive_avg_pool3d_symint(Tensor const& input, SymIntArrayRef output_siz
       // assert ndim == 5, since ndim = 4 doesn't give channels_last
       const auto n = input.sym_size(0);
       const auto c = input.sym_size(1);
-      out = out.as_strided_symint({n, c, 1, 1, 1}, {c, 1, c, c, c});
+      // composite compliance
+      if (isTensorSubclassLike(out)) {
+        out = out.as_strided_symint({n, c, 1, 1, 1}, {c, 1, c, c, c});
+      } else {
+        out.as_strided__symint({n, c, 1, 1, 1}, {c, 1, c, c, c});
+      }
     }
     return out;
   } else {

@@ -1,5 +1,6 @@
 #define TORCH_ASSERT_ONLY_METHOD_OPERATORS
 #include <ATen/core/Tensor.h>
+#include <ATen/TensorSubclassLikeUtils.h>
 #include <ATen/native/AdaptivePooling.h>
 #include <ATen/native/xnnpack/Engine.h>
 
@@ -106,7 +107,12 @@ namespace {
         // assert ndim == 4, since ndim = 3 doesn't give channels_last
         const auto n = input.sym_size(0);
         const auto c = input.sym_size(1);
-        out = out.as_strided_symint({n, c, 1, 1}, {c, 1, c, c});
+        // composite compliance
+        if (isTensorSubclassLike(out)) {
+          out = out.as_strided_symint({n, c, 1, 1}, {c, 1, c, c});
+        } else {
+          out.as_strided__symint({n, c, 1, 1}, {c, 1, c, c});
+        }
       }
       return out;
     } else {
