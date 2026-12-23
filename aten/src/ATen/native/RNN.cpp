@@ -6,6 +6,7 @@
 #include <ATen/Config.h>
 #include <ATen/Context.h>
 #include <ATen/TensorOperators.h>
+#include <ATen/TensorSubclassLikeUtils.h>
 #include <ATen/mps/MPSDevice.h>
 #include <ATen/native/quantized/PackedParams.h>
 #include <ATen/native/quantized/library.h>
@@ -800,10 +801,13 @@ struct SimpleCell : Cell<Tensor, cell_params> {
       const Tensor& hidden,
       const cell_params& params,
       bool pre_compute_input = false) const override {
-    // out of place: under vmap, hidden can be unbatched while input is batched
-    return nonlinearity{}(at::add(
-        params.linear_hh(hidden),
-        pre_compute_input ? input : params.linear_ih(input)));
+    auto hgates = params.linear_hh(hidden);
+    auto igates = pre_compute_input ? input : params.linear_ih(input);
+    // for composite compliance use out-of-place version of `add`
+    if (isTensorSubclassLike(igates)) {
+      return nonlinearity{}(at::add(hgates, igates));
+    }
+    return nonlinearity{}(hgates.add_(igates));
   }
 };
 
@@ -831,8 +835,11 @@ struct LSTMCell : Cell<std::tuple<Tensor, Tensor>, cell_params> {
       return std::make_tuple(std::move(hy), std::move(std::get<1>(result)));
     }
 
-    const auto gates = params.linear_hh(hx).add_(
-        pre_compute_input ? input : params.linear_ih(input));
+    auto hgates = params.linear_hh(hx);
+    auto igates = pre_compute_input ? input : params.linear_ih(input);
+    // for composite compliance use out-of-place version of `add`
+    const auto gates = isTensorSubclassLike(igates) ? at::add(hgates, igates)
+                                                    : hgates.add_(igates);
     auto chunked_gates = gates.unsafe_chunk(4, 1);
     auto ingate = chunked_gates[0].sigmoid_();
     auto forgetgate = chunked_gates[1].sigmoid_();
@@ -868,12 +875,14 @@ struct GRUCell : Cell<Tensor, cell_params> {
         ? input.unsafe_chunk(3, 1)
         : params.linear_ih(input).unsafe_chunk(3, 1);
     auto chunked_hgates = params.linear_hh(hidden).unsafe_chunk(3, 1);
-    const auto reset_gate =
-        chunked_hgates[0].add_(chunked_igates[0]).sigmoid_();
-    const auto input_gate =
-        chunked_hgates[1].add_(chunked_igates[1]).sigmoid_();
-    const auto new_gate =
-        chunked_igates[2].add(chunked_hgates[2].mul_(reset_gate)).tanh_();
+    // for composite compliance use out-of-place versions of `add` and `mul`
+    const bool cct = isTensorSubclassLike(chunked_igates[0]);
+    const auto reset_gate = (cct ? at::add(chunked_hgates[0], chunked_igates[0])
+                                 : chunked_hgates[0].add_(chunked_igates[0])).sigmoid_();
+    const auto input_gate = (cct ? at::add(chunked_hgates[1], chunked_igates[1])
+                                 : chunked_hgates[1].add_(chunked_igates[1])).sigmoid_();
+    const auto new_gate = chunked_igates[2].add(
+        cct ? chunked_hgates[2] * reset_gate : chunked_hgates[2].mul_(reset_gate)).tanh_();
     return (hidden - new_gate).mul_(input_gate).add_(new_gate);
   }
 };

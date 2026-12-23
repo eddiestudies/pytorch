@@ -3377,18 +3377,21 @@ class TestVmapOperators(Namespace.TestVmapBase):
         ):
             vmap(op, in_dims=(0, None))(torch.rand(6), torch.uint8)
 
-    def test_rnn_vmap_grad(self):
+    @parametrize("name", ["RNNCell", "RNN", "LSTMCell", "LSTM", "GRUCell", "GRU"])
+    def test_rnn_vmap_grad(self, name):
         # the module creates an unbatched zero h0
+        m = getattr(torch.nn, name)(4, 8)
         x = torch.randn(3, 2, 4)
-        for m in [torch.nn.RNNCell(4, 8), torch.nn.RNN(4, 8, num_layers=2)]:
 
-            def f(x):
-                out = m(x)
-                return out[0].sum() if isinstance(out, tuple) else out.sum()
+        def f(x):
+            out = m(x)
+            return out[0].sum() if isinstance(out, tuple) else out.sum()
 
+        # mkldnn would send nn.LSTM to its own kernel instead of LSTMCell
+        with torch.backends.mkldnn.flags(enabled=False):
             batched = vmap(grad(f))(x)
             looped = torch.stack([grad(f)(xi) for xi in x])
-            self.assertEqual(batched, looped)
+        self.assertEqual(batched, looped)
 
     def test_conv2d(self):
         conv_setups = [
