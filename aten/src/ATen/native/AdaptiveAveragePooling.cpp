@@ -106,7 +106,7 @@ namespace {
         // assert ndim == 4, since ndim = 3 doesn't give channels_last
         const auto n = input.sym_size(0);
         const auto c = input.sym_size(1);
-        out.as_strided__symint({n, c, 1, 1}, {c, 1, c, c});
+        out = out.as_strided_symint({n, c, 1, 1}, {c, 1, c, c});
       }
       return out;
     } else {

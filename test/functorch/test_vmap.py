@@ -2001,6 +2001,33 @@ class TestVmapOperators(Namespace.TestVmapBase):
         test(op, (x,), in_dims=(1,))
         test(op, (x,), in_dims=(4,))
 
+    @parametrize(
+        "case",
+        [(F.adaptive_avg_pool2d, (5, 6)), (F.adaptive_avg_pool3d, (3, 4, 5))],
+        name_fn=lambda x: x[0].__name__,
+    )
+    def test_adaptive_avg_pool_covers_batching_rules(self, case):
+        pool, spatial = case
+        B, C = 4, 3
+
+        def loss(w, xi):
+            return (pool(xi, 1).reshape(-1) * w).sum()
+
+        x = torch.randn(B, 1, *spatial, C).movedim(-1, 2)
+        w = torch.randn(C)
+
+        expected = torch.stack([grad(loss)(w, x[i]) for i in range(B)])
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            actual = vmap(grad(loss), in_dims=(None, 0))(w, x)
+
+        self.assertEqual(actual, expected)
+        fallbacks = [
+            str(c.message) for c in caught if "batching rule" in str(c.message)
+        ]
+        self.assertFalse(fallbacks, msg=f"{pool.__name__} had a vmap fallback")
+
     def test_bmm(self):
         op = torch.bmm
         test = self._vmap_test
