@@ -5396,30 +5396,38 @@ class TestVmapOperatorsOpInfoDevice(TestCase):
         self.assertEqual(expected, vmap(f, in_dims=(0, None, None))(t, (idx,), v))
 
     @onlyAccelerator
+    @parametrize("batched", ["none", "bias_ih", "bias_hh", "all"])
     @parametrize("rnn", ["LSTM", "GRU"])
-    def test_fused_rnn_cell_vmap_grad(self, device, rnn):
+    def test_fused_rnn_cell_vmap_grad(self, device, rnn, batched):
         # without cudnn, nn.LSTM / nn.GRU use the fused cell kernels
         model = torch.nn.Sequential(
             torch.nn.Embedding(16, 8), getattr(torch.nn, rnn)(8, 12, batch_first=True)
         ).to(device)
-        params = {n: p.detach() for n, p in model.named_parameters()}
         x = torch.randint(0, 16, (4, 5), device=device)
+        params = {n: p.detach() for n, p in model.named_parameters()}
+        dims = {n: 0 if batched == "all" or batched in n else None for n in params}
+        for n, p in params.items():
+            if dims[n] == 0:
+                params[n] = p + 0.01 * torch.randn(4, *p.shape, device=device)
 
         def loss(params, xi):
             out, _ = torch.func.functional_call(model, params, (xi.unsqueeze(0),))
             return out.sum()
 
+        def sample(i):
+            return {n: p[i] if dims[n] == 0 else p for n, p in params.items()}
+
         with torch.backends.cudnn.flags(enabled=False):
-            looped = [grad(loss)(params, xi) for xi in x]
+            looped = [grad(loss)(sample(i), xi) for i, xi in enumerate(x)]
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 with EnableVmapFallbackWarnings():
-                    batched = vmap(grad(loss), (None, 0))(params, x)
+                    actual = vmap(grad(loss), (dims, 0))(params, x)
 
         self.assertFalse([w for w in caught if FALLBACK_REGEX in str(w.message)])
         for n in params:
             expected = torch.stack([g[n] for g in looped])
-            self.assertEqual(batched[n], expected, atol=1e-5, rtol=1e-4)
+            self.assertEqual(actual[n], expected, atol=1e-5, rtol=1e-4)
 
     @parametrize("training", [True, False])
     @parametrize("track_running_stats", [True, False])
