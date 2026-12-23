@@ -273,7 +273,13 @@ def _functional_call(
         args = ()
     elif not isinstance(args, tuple):
         args = (args,)
+    # stack_weights restores the weights in LIFO order, since a shared submodule's
+    # slot can be swapped more than once
     with _reparametrize_module(
-        module, parameters_and_buffers, tie_weights=tie_weights, strict=strict
+        module,
+        parameters_and_buffers,
+        tie_weights=tie_weights,
+        strict=strict,
+        stack_weights=True,
     ):
         return module(*args, **kwargs)

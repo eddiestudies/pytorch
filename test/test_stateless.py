@@ -416,6 +416,38 @@ class TestStatelessFunctionalAPI(TestCase):
         subtest(torch.func.functional_call, "torch_func"),
         subtest(stateless.functional_call, "stateless")
     ])
+    def test_reparametrize_shared_submodule_restores_parameter(self, functional_call):
+        # One activation instance used at three positions, as in HyenaDNA's implicit
+        # filter: its parameter is reachable as act.w under three names. After the call
+        # the module must hold its original Parameter again, whichever names were given.
+        class Scale(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.w = torch.nn.Parameter(torch.tensor([2.0]))
+
+            def forward(self, x):
+                return x * self.w
+
+        act = Scale()
+        module = torch.nn.Sequential(act, torch.nn.Identity(), act, act)
+        orig = act.w
+        x = torch.tensor([1.0])
+        all_names = dict(module.named_parameters(remove_duplicate=False))
+        self.assertEqual(len(all_names), 3)
+        for tie_weights, params in [
+            (True, {"0.w": torch.tensor([3.0])}),
+            (False, {n: torch.tensor([3.0]) for n in all_names}),
+        ]:
+            out = functional_call(module, params, x, tie_weights=tie_weights)
+            self.assertEqual(out, torch.tensor([27.0]))
+            self.assertIs(act.w, orig)
+            self.assertIsInstance(act.w, torch.nn.Parameter)
+            self.assertEqual(module(x), torch.tensor([8.0]))
+
+    @parametrize("functional_call", [
+        subtest(torch.func.functional_call, "torch_func"),
+        subtest(stateless.functional_call, "stateless")
+    ])
     def test_reparametrize_tie_weights(self, functional_call):
         module = MockTiedModule()
         weight = torch.tensor([[2.0]])
