@@ -3426,6 +3426,26 @@ class TestVmapOperators(Namespace.TestVmapBase):
             ):
                 self.assertEqual(loop_out, batched_out)
 
+    def test_one_hot_under_vmap_of_grad(self):
+        # index from topk, as in a mixture-of-experts router
+        w = torch.randn(5)
+
+        def loss(w, h):
+            idx = torch.topk(h * w, 2, dim=-1).indices
+            oh = F.one_hot(idx, num_classes=5).to(h.dtype)
+            return (oh.sum(-2) * h * w).sum()
+
+        h = torch.randn(3, 4, 5)
+        batched = vmap(grad(loss), (None, 0))(w, h)
+        looped = torch.stack([grad(loss)(w, h[i]) for i in range(3)])
+        self.assertEqual(batched, looped)
+
+        # num_classes=-1 needs .item(), which vmap does not support
+        with self.assertRaisesRegex(RuntimeError, r"\.item\(\)"):
+            vmap(grad(lambda w, t: (F.one_hot(t).to(w.dtype) * w).sum()), (None, 0))(
+                torch.randn(3), torch.randint(0, 3, (2, 4))
+            )
+
     def test_conj_bit(self):
         x = torch.tensor([1 + 1j, 2 + 1j])
 

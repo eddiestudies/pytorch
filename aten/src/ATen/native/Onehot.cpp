@@ -19,9 +19,14 @@ namespace at::native {
 Tensor one_hot(const Tensor &self, int64_t num_classes) {
     TORCH_CHECK(self.dtype() == kLong, "one_hot is only applicable to index tensor of type LongTensor.");
 
+    // under vmap(grad) the scatter_ path below fails on a vmapped index
+    const bool functorch_wrapped = self.key_set().has_any(
+        DispatchKeySet({DispatchKey::FuncTorchBatched, DispatchKey::FuncTorchGradWrapper}));
+
     // using meta bit test to catch Fake Tensor as well until __torch_function__
     if (self.key_set().has_all(DispatchKeySet(BackendComponent::MetaBit)) ||
-            self.key_set().has_all(DispatchKeySet(DispatchKey::Python))) {
+            self.key_set().has_all(DispatchKeySet(DispatchKey::Python)) ||
+            functorch_wrapped) {
         // functional version that torch.compiles better and works with dynamic shapes
         if (num_classes == -1) {
           num_classes = self.max().item().toLong() + 1;
